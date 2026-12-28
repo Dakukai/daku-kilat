@@ -1,0 +1,100 @@
+# Kilat
+
+Search bar ala Spotlight untuk Windows 11 (Tauri v2, Rust, TypeScript tanpa framework).
+
+## 1. Setup (sekali saja)
+
+Buka **Command Prompt** atau Terminal, lalu jalankan satu per satu:
+
+```bat
+winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install --id Rustlang.Rustup
+winget install --id OpenJS.NodeJS.LTS
+```
+
+Tutup dan buka lagi terminal, lalu periksa:
+
+```bat
+rustup default stable-msvc
+rustc --version
+node --version
+```
+
+- Rust minimal 1.92 (perbarui dengan `rustup update`), Node.js minimal 22.12.
+- WebView2 sudah bawaan Windows 11.
+- Build Tools butuh beberapa GB ruang disk.
+
+## 2. Menjalankan
+
+Ekstrak proyek ke folder pendek, misalnya `C:\dev\kilat`, lalu:
+
+```bat
+cd C:\dev\kilat
+npm ci
+npm run tauri dev
+```
+
+Kompilasi pertama memang lama; berikutnya jauh lebih cepat. Jendela pencarian muncul saat aplikasi
+siap. Tekan `Ctrl+C` di terminal untuk berhenti.
+
+| Tombol | Fungsi |
+| --- | --- |
+| Alt+Space | Tampilkan / sembunyikan |
+| Panah atas / bawah | Pilih hasil |
+| Enter atau klik | Buka aplikasi |
+| Esc atau klik di luar | Tutup |
+
+Klik kanan ikon tray untuk **Jalankan saat Windows menyala** (mati secara bawaan) dan **Keluar**.
+Opsi startup hanya aktif pada versi yang sudah dipasang, tidak pada mode dev.
+
+## 3. Membuat installer
+
+```bat
+npm run tauri build
+```
+
+Hasilnya: `src-tauri\target\release\bundle\nsis\Kilat_0.1.0_x64-setup.exe`.
+Installer memasang ke `%LOCALAPPDATA%\Kilat` untuk pengguna saat ini saja, tanpa hak admin.
+
+## 4. Uninstall
+
+1. Klik kanan ikon tray, pilih **Keluar**.
+2. Buka **Settings > Apps > Installed apps > Kilat > Uninstall**.
+3. Centang opsi hapus data aplikasi agar cache di `%LOCALAPPDATA%\com.kilat.launcher` ikut terhapus.
+
+Entri startup ikut dihapus oleh uninstaller. Untuk membuang hasil pengembangan, hapus folder proyek.
+
+## Bila ada masalah
+
+| Gejala | Solusi |
+| --- | --- |
+| "Alt+Space sudah dipakai aplikasi lain" | Ubah shortcut di aplikasi itu (misalnya PowerToys Run), atau ganti `SHORTCUT` di `src-tauri/src/main.rs` |
+| `link.exe not found` | Workload "Desktop development with C++" belum terpasang |
+| `npm.ps1 cannot be loaded` | Pakai Command Prompt, bukan PowerShell |
+| Build diblokir Smart App Control | Exe buatan sendiri belum ditandatangani; lihat Windows Security > App & browser control |
+
+## Struktur
+
+```text
+kilat/
+|- index.html              kerangka UI
+|- package.json            skrip dan paket frontend
+|- tsconfig.json, vite.config.ts
+|- src/
+|  |- main.ts              keyboard, hasil, ikon
+|  `- styles.css           tema terang dan gelap
+`- src-tauri/
+   |- Cargo.toml           paket Rust
+   |- build.rs
+   |- tauri.conf.json      jendela dan installer
+   |- capabilities/default.json   izin frontend
+   |- icons/
+   `- src/
+      |- main.rs           shortcut, tray, perintah
+      |- window.rs         tampil, sembunyi, posisi
+      |- apps.rs           baca Start Menu, ikon, buka aplikasi
+      |- search.rs         fuzzy search
+      `- autostart.rs      opsi startup (HKCU)
+```
+
+`package-lock.json` dan `Cargo.lock` mengunci versi paket yang sudah diuji; jangan dihapus.

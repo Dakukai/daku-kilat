@@ -1,0 +1,127 @@
+/* Tema mengikuti Windows lewat prefers-color-scheme. */
+:root {
+  --text: rgb(0 0 0 / 0.86);
+  --text-dim: rgb(0 0 0 / 0.5);
+  --panel: rgb(246 246 248 / 0.78);
+  --line: rgb(0 0 0 / 0.1);
+  --accent: #0a6cff;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: rgb(255 255 255 / 0.92);
+    --text-dim: rgb(255 255 255 / 0.55);
+    --panel: rgb(38 38 42 / 0.76);
+    --line: rgb(255 255 255 / 0.12);
+    --accent: #0a64e0;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  cursor: default;
+}
+
+/* Sudut bulat dan bayangan jendela digambar oleh Windows 11. */
+.panel {
+  height: 100%;
+  background: var(--panel);
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 64px;
+  padding: 0 20px;
+}
+
+.search-icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: var(--text-dim);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+#query {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: 400 24px "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  caret-color: var(--accent);
+  user-select: text;
+}
+
+#query::placeholder {
+  color: var(--text-dim);
+}
+
+#results {
+  list-style: none;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+}
+
+#results li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 15px;
+}
+
+#results li[aria-selected="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+
+#results .icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+/* Tampil sementara sampai ikon asli selesai dimuat. */
+#results .icon:not([src]) {
+  border-radius: 8px;
+  background: var(--line);
+}
+
+#results .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#message {
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+  color: var(--text-dim);
+  font-size: 14px;
+  line-height: 20px;
+}

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <title>Kilat</title>
+  </head>
+  <body>
+    <main class="panel">
+      <div class="search">
+        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="6.5" />
+          <path d="m15.5 15.5 5 5" />
+        </svg>
+        <input
+          id="query"
+          type="text"
+          role="combobox"
+          aria-label="Cari aplikasi"
+          aria-controls="results"
+          aria-expanded="false"
+          aria-autocomplete="list"
+          placeholder="Cari aplikasi"
+          autocomplete="off"
+          spellcheck="false"
+          autofocus
+        />
+      </div>
+      <ul id="results" role="listbox" aria-label="Hasil" hidden></ul>
+      <p id="message" role="status" hidden></p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
