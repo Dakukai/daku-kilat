@@ -5,9 +5,9 @@ use std::{ffi::c_void, fs, mem::size_of, path::Path};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use windows::{
-    core::{w, Interface, Result, HSTRING, PWSTR},
+    core::{w, Interface, Result, GUID, HSTRING, PWSTR},
     Win32::{
-        Foundation::{ERROR_CANCELLED, SIZE},
+        Foundation::{ERROR_CANCELLED, PROPERTYKEY, SIZE},
         Graphics::Gdi::{
             DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO,
             BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
@@ -19,11 +19,12 @@ use windows::{
         UI::{
             Shell::{
                 BHID_EnumItems, Common::ITEMIDLIST, FOLDERID_CommonPrograms, FOLDERID_Programs,
-                IEnumShellItems, ILGetSize, IShellItem, IShellItemImageFactory,
+                IEnumShellItems, ILGetSize, IShellItem, IShellItem2, IShellItemImageFactory,
                 SHCreateItemFromIDList, SHCreateItemFromParsingName, SHGetIDListFromObject,
-                SHGetKnownFolderPath, ShellExecuteExW, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI,
-                SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SIGDN,
-                SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_ICONONLY,
+                SHGetKnownFolderPath, SHOpenFolderAndSelectItems, ShellExecuteExW, KF_FLAG_DEFAULT,
+                SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
+                SHELLEXECUTEINFOW, SIGDN, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
+                SIGDN_PARENTRELATIVEPARSING, SIIGBF_ICONONLY,
             },
             WindowsAndMessaging::SW_SHOWNORMAL,
         },
@@ -31,6 +32,11 @@ use windows::{
 };
 
 const ICON_SIZE: i32 = 64;
+/// System.Link.TargetParsingPath: lokasi program di balik entri Start Menu.
+const LINK_TARGET: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25),
+    pid: 2,
+};
 
 #[derive(Clone)]
 pub struct AppEntry {
@@ -186,6 +192,35 @@ pub fn launch(app: &AppEntry) -> std::result::Result<(), String> {
     }
 }
 
+/// Membuka Explorer dengan file, folder, atau program aplikasi dalam keadaan terpilih.
+pub fn reveal(app: &AppEntry) -> std::result::Result<(), String> {
+    let _com = Com::init();
+    let pidl = location(app).ok_or("lokasinya tidak tersedia")?;
+    // Tanpa daftar anak, item itu sendiri yang dipilih di folder induknya.
+    unsafe { SHOpenFolderAndSelectItems(pidl.as_ptr() as *const ITEMIDLIST, None, 0) }
+        .map_err(|error| error.message())
+}
+
+/// Alamat item di disk. Kosong untuk aplikasi Store, yang tidak punya file untuk ditunjukkan.
+fn location(app: &AppEntry) -> Option<Vec<u8>> {
+    unsafe {
+        let item: IShellItem2 =
+            SHCreateItemFromIDList(app.pidl.as_ptr() as *const ITEMIDLIST).ok()?;
+        if let Ok(path) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+            take_string(path);
+            return Some(app.pidl.clone());
+        }
+        let target = take_string(item.GetString(&LINK_TARGET).ok()?);
+        // Sebagian entri menunjuk ke alamat web atau program yang sudah dihapus.
+        let path = Path::new(&target);
+        if !path.is_absolute() || !path.exists() {
+            return None;
+        }
+        let target: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
+        pidl_of(&target).ok()
+    }
+}
+
 /// Ikon aplikasi sebagai data URL PNG.
 pub fn icon(app: &AppEntry) -> Option<String> {
     let _com = Com::init();
@@ -286,4 +321,30 @@ unsafe fn take_string(text: PWSTR) -> String {
     let copy = String::from_utf16_lossy(text.as_wide());
     CoTaskMemFree(Some(text.0 as *const c_void));
     copy
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locates_a_file_as_itself() {
+        let _com = Com::init();
+        let file = from_path(&std::env::current_exe().unwrap()).unwrap();
+        assert_eq!(location(&file), Some(file.pidl));
+    }
+
+    /// Lihat aplikasi mana yang punya lokasi: cargo test -- --ignored --nocapture lists_app
+    #[test]
+    #[ignore]
+    fn lists_app_locations() {
+        let _com = Com::init();
+        let apps = scan();
+        let found = apps.iter().filter(|app| location(app).is_some()).count();
+        println!("{found} dari {} aplikasi punya lokasi", apps.len());
+        for app in apps.iter().filter(|app| location(app).is_none()) {
+            println!("  tanpa lokasi: {}", app.id);
+        }
+        assert!(found > 0);
+    }
 }

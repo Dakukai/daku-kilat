@@ -213,6 +213,20 @@ async fn launch(app: AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Menunjukkan lokasi item di Explorer. Tidak dihitung sebagai pemakaian.
+#[tauri::command]
+async fn reveal(app: AppHandle, id: String) -> Result<(), String> {
+    let handle = app.clone();
+    spawn_blocking(move || {
+        let entry = handle.state::<AppState>().find(&id);
+        apps::reveal(&entry.ok_or("tidak ditemukan")?)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    window::hide(&app);
+    Ok(())
+}
+
 #[tauri::command]
 fn hide_window(app: AppHandle) {
     window::hide(&app);
@@ -349,6 +363,7 @@ fn main() {
             search,
             app_icon,
             launch,
+            reveal,
             hide_window,
             set_height,
             startup_notice

@@ -42,6 +42,7 @@ siap. Tekan `Ctrl+C` di terminal untuk berhenti.
 | Alt+Space | Tampilkan / sembunyikan |
 | Panah atas / bawah | Pilih hasil |
 | Enter atau klik | Buka aplikasi, file, atau folder |
+| Ctrl+Enter | Buka lokasinya di Explorer (aplikasi Store tidak punya lokasi) |
 | Esc atau klik di luar | Tutup |
 
 Klik kanan ikon tray untuk **Jalankan saat Windows menyala** (mati secara bawaan) dan **Keluar**.

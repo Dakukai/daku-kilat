@@ -142,19 +142,20 @@ async function runSearch(keep: boolean): Promise<void> {
   else render([], "Tidak ada yang cocok.");
 }
 
-async function open(item: Item | undefined): Promise<void> {
+async function open(item: Item | undefined, command: "launch" | "reveal" = "launch"): Promise<void> {
   if (!item || opening) return;
   opening = true;
   try {
-    await invoke("launch", { id: item.id });
+    await invoke(command, { id: item.id });
   } catch (error) {
-    render([], `Gagal membuka ${item.name}: ${String(error)}`);
+    const what = command === "reveal" ? `lokasi ${item.name}` : item.name;
+    render([], `Gagal membuka ${what}: ${String(error)}`);
   } finally {
     opening = false;
   }
 }
 
-async function openSelected(): Promise<void> {
+async function openSelected(command: "launch" | "reveal"): Promise<void> {
   const query = input.value;
   let waited: Promise<void>;
   do {
@@ -162,7 +163,7 @@ async function openSelected(): Promise<void> {
     await waited;
   } while (waited !== pending);
   // Sementara menunggu, jendela bisa sudah ditutup atau ketikan berubah.
-  if (input.value === query) await open(items[selected]);
+  if (input.value === query) await open(items[selected], command);
 }
 
 function reset(): void {
@@ -193,7 +194,7 @@ window.addEventListener("keydown", (event) => {
     }
     case "Enter":
       event.preventDefault();
-      if (!event.repeat) void openSelected();
+      if (!event.repeat) void openSelected(event.ctrlKey ? "reveal" : "launch");
       break;
     case "Escape":
       event.preventDefault();
