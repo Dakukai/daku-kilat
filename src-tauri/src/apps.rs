@@ -147,7 +147,21 @@ fn collect_shortcuts(folder: &Path, apps: &mut Vec<AppEntry>) {
     }
 }
 
-/// Membuka aplikasi seperti klik dua kali di Start Menu.
+/// File atau folder biasa, supaya bisa dibuka dan diambil ikonnya seperti aplikasi.
+pub fn from_path(path: &Path) -> Option<AppEntry> {
+    let _com = Com::init();
+    let pidl = unsafe {
+        SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(path), None)
+            .and_then(|item| pidl_of(&item))
+    };
+    Some(AppEntry {
+        id: path.to_string_lossy().into_owned(),
+        name: path.file_name()?.to_string_lossy().into_owned(),
+        pidl: pidl.ok()?,
+    })
+}
+
+/// Membuka aplikasi atau file seperti klik dua kali di Explorer.
 pub fn launch(app: &AppEntry) -> std::result::Result<(), String> {
     let _com = Com::init();
     let run = |mask: u32| {

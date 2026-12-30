@@ -24,7 +24,7 @@ pub fn show(app: &AppHandle) {
     let _ = window.show();
     let _ = window.set_focus();
     let _ = app.emit("window-shown", ());
-    crate::refresh_apps(app);
+    crate::refresh(app);
 }
 
 pub fn hide(app: &AppHandle) {
@@ -32,6 +32,11 @@ pub fn hide(app: &AppHandle) {
         return;
     };
     let _ = window.hide();
+    app.state::<crate::AppState>()
+        .shown_files
+        .lock()
+        .unwrap()
+        .clear();
     let _ = app.emit("window-hidden", ());
 }
 

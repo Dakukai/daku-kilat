@@ -112,7 +112,24 @@ body {
   background: var(--line);
 }
 
-#results .name {
+#results .text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#results .folder {
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+#results li[aria-selected="true"] .folder {
+  color: rgb(255 255 255 / 0.8);
+}
+
+#results .name,
+#results .folder {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

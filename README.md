@@ -41,11 +41,20 @@ siap. Tekan `Ctrl+C` di terminal untuk berhenti.
 | --- | --- |
 | Alt+Space | Tampilkan / sembunyikan |
 | Panah atas / bawah | Pilih hasil |
-| Enter atau klik | Buka aplikasi |
+| Enter atau klik | Buka aplikasi, file, atau folder |
 | Esc atau klik di luar | Tutup |
 
 Klik kanan ikon tray untuk **Jalankan saat Windows menyala** (mati secara bawaan) dan **Keluar**.
 Opsi startup hanya aktif pada versi yang sudah dipasang, tidak pada mode dev.
+
+### Pencarian file
+
+- Yang dicari adalah **nama** file dan folder di semua drive tetap, bukan isinya. Minimal 2 huruf;
+  beberapa kata boleh dalam urutan apa pun, misalnya `pdf laporan`.
+- `C:\Windows` dan Recycle Bin tidak diindeks. File tersembunyi, `AppData`, `Program Files`,
+  `node_modules`, dan sejenisnya tetap ditemukan, tetapi diurutkan paling bawah.
+- Indeks hanya disimpan di memori dan dibuat saat Kilat dijalankan. Setelah itu diperbarui di latar
+  belakang ketika jendela dibuka, paling sering tiap 5 menit, jadi file baru bisa terlambat muncul.
 
 ## 3. Membuat installer
 
@@ -92,7 +101,8 @@ kilat/
    `- src/
       |- main.rs           shortcut, tray, perintah
       |- window.rs         tampil, sembunyi, posisi
-      |- apps.rs           baca Start Menu, ikon, buka aplikasi
+      |- files.rs          indeks dan pencarian file
+      |- apps.rs           baca Start Menu, ikon, buka aplikasi dan file
       |- search.rs         fuzzy search
       `- autostart.rs      opsi startup (HKCU)
 ```

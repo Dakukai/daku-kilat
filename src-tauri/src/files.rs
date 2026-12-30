@@ -3,9 +3,12 @@
 
 use std::{
     collections::BinaryHeap,
+    ffi::OsString,
     fs,
     os::windows::fs::{FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
+    sync::{mpsc, Mutex},
+    thread,
 };
 
 use memchr::memmem;
@@ -19,6 +22,8 @@ use windows::{
 
 /// Satu huruf cocok dengan hampir semua file, jadi hasilnya tidak berguna.
 const MIN_QUERY: usize = 2;
+/// Jumlah thread pembaca folder.
+const READERS: usize = 4;
 const NO_PARENT: u32 = u32::MAX;
 const DRIVE_FIXED: u32 = 3;
 const HIDDEN: u32 = 0x2;
@@ -48,6 +53,13 @@ struct Entry {
     noisy: bool,
 }
 
+/// Satu isi folder, sebelum masuk indeks.
+struct Child {
+    name: OsString,
+    is_dir: bool,
+    hidden: bool,
+}
+
 /// Semua nama digabung dalam satu string supaya hemat memori dan cepat ditelusuri.
 #[derive(Default)]
 pub struct FileIndex {
@@ -65,59 +77,78 @@ pub struct FileHit {
 
 impl FileIndex {
     /// Membaca semua drive tetap. `background` memberi jalan untuk program lain.
-    /// Panggil di thread tersendiri, karena prioritas thread ikut berubah.
     pub fn scan(background: bool) -> Self {
-        if background {
-            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
-        }
         let mut index = Self::default();
-        for drive in fixed_drives() {
-            index.add_tree(&drive);
-        }
+        let (jobs, job_queue) = mpsc::channel::<(PathBuf, u32)>();
+        let job_queue = Mutex::new(job_queue);
+        let (results, listings) = mpsc::channel();
+
+        thread::scope(|scope| {
+            for _ in 0..READERS {
+                let (job_queue, results) = (&job_queue, results.clone());
+                scope.spawn(move || {
+                    if background {
+                        let _ = unsafe {
+                            SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN)
+                        };
+                    }
+                    loop {
+                        // Kunci dilepas sebelum folder dibaca.
+                        let job = job_queue.lock().unwrap().recv();
+                        let Ok((folder, id)) = job else { break };
+                        let children = read_folder(&folder);
+                        if results.send((folder, id, children)).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+
+            let mut pending = 0;
+            for drive in fixed_drives() {
+                let id = index.push(drive.trim_end_matches('\\'), NO_PARENT, false);
+                pending += 1;
+                let _ = jobs.send((PathBuf::from(drive), id));
+            }
+            while pending > 0 {
+                let Ok((folder, id, children)) = listings.recv() else {
+                    break;
+                };
+                pending -= 1;
+                for child in children {
+                    if let Some(child_id) = index.add_child(&child, id) {
+                        pending += 1;
+                        let _ = jobs.send((folder.join(&child.name), child_id));
+                    }
+                }
+            }
+            drop(jobs); // Semua pembaca berhenti.
+        });
+
         index.names.shrink_to_fit();
         index.lower.shrink_to_fit();
         index.entries.shrink_to_fit();
         index
     }
 
-    fn add_tree(&mut self, root: &str) {
-        let root_id = self.push(root.trim_end_matches('\\'), NO_PARENT, false);
-        let mut pending = vec![(PathBuf::from(root), root_id)];
-        while let Some((folder, parent)) = pending.pop() {
-            // Folder tanpa izin baca cukup dilewati.
-            let Ok(children) = fs::read_dir(&folder) else {
-                continue;
-            };
-            for child in children.flatten() {
-                let Ok(kind) = child.file_type() else {
-                    continue;
-                };
-                // Junction dan symlink folder bisa membuat putaran tanpa akhir.
-                if kind.is_symlink_dir() {
-                    continue;
-                }
-                let file_name = child.file_name();
-                let name = file_name.to_string_lossy();
-                let is_dir = kind.is_dir();
-                let mut noisy = self.entries[parent as usize].noisy;
-                if is_dir {
-                    let lower = name.to_lowercase();
-                    if parent == root_id && SKIPPED.contains(&lower.as_str()) {
-                        continue;
-                    }
-                    noisy |= lower.starts_with('.') || NOISY.contains(&lower.as_str());
-                }
-                // Di Windows metadata ini sudah ikut terbaca, tanpa akses disk tambahan.
-                noisy |= child
-                    .metadata()
-                    .is_ok_and(|data| data.file_attributes() & HIDDEN != 0);
-
-                let id = self.push(&name, parent, noisy);
-                if is_dir {
-                    pending.push((folder.join(&file_name), id));
-                }
+    /// Mengembalikan id bila `child` adalah folder yang isinya perlu dibaca.
+    fn add_child(&mut self, child: &Child, parent: u32) -> Option<u32> {
+        let name = child.name.to_string_lossy();
+        let Entry {
+            parent: grandparent,
+            mut noisy,
+            ..
+        } = self.entries[parent as usize];
+        noisy |= child.hidden;
+        if child.is_dir {
+            let lower = name.to_lowercase();
+            if grandparent == NO_PARENT && SKIPPED.contains(&lower.as_str()) {
+                return None;
             }
+            noisy |= lower.starts_with('.') || NOISY.contains(&lower.as_str());
         }
+        let id = self.push(&name, parent, noisy);
+        child.is_dir.then_some(id)
     }
 
     fn push(&mut self, name: &str, parent: u32, noisy: bool) -> u32 {
@@ -234,6 +265,31 @@ fn quality(name: &str, query: &str, first_word: &str) -> u32 {
     }
 }
 
+/// Folder tanpa izin baca dianggap kosong.
+fn read_folder(folder: &Path) -> Vec<Child> {
+    let Ok(children) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    children
+        .flatten()
+        .filter_map(|child| {
+            let kind = child.file_type().ok()?;
+            // Junction dan symlink folder bisa membuat putaran tanpa akhir.
+            if kind.is_symlink_dir() {
+                return None;
+            }
+            Some(Child {
+                name: child.file_name(),
+                is_dir: kind.is_dir(),
+                // Di Windows metadata ini sudah ikut terbaca, tanpa akses disk tambahan.
+                hidden: child
+                    .metadata()
+                    .is_ok_and(|data| data.file_attributes() & HIDDEN != 0),
+            })
+        })
+        .collect()
+}
+
 fn fixed_drives() -> Vec<String> {
     let mask = unsafe { GetLogicalDrives() };
     (0..26u8)
@@ -305,14 +361,9 @@ mod tests {
     #[ignore]
     fn measure_real_disk() {
         for background in [false, true] {
-            let index = std::thread::spawn(move || {
-                let start = std::time::Instant::now();
-                let index = FileIndex::scan(background);
-                println!("background={background}: {:?}", start.elapsed());
-                index
-            })
-            .join()
-            .unwrap();
+            let start = std::time::Instant::now();
+            let index = FileIndex::scan(background);
+            println!("background={background}: {:?}", start.elapsed());
             let bytes = index.names.len()
                 + index.lower.len()
                 + index.entries.len() * std::mem::size_of::<Entry>();

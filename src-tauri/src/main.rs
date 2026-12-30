@@ -8,14 +8,18 @@ mod search;
 mod window;
 
 use std::{
+    collections::HashSet,
+    path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex, OnceLock, RwLock,
     },
+    thread,
     time::{Duration, Instant},
 };
 
 use apps::AppEntry;
+use files::FileIndex;
 use serde::Serialize;
 use tauri::{
     async_runtime::spawn_blocking,
@@ -27,69 +31,115 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const SHORTCUT: &str = "Alt+Space";
 const MAX_RESULTS: usize = 8;
+/// Baris yang disisakan untuk file bila aplikasi yang cocok juga banyak.
+const MIN_FILES: usize = 4;
 /// Daftar aplikasi dibaca ulang saat jendela dibuka, paling sering sekali per selang ini.
 const RESCAN_AFTER: Duration = Duration::from_secs(30);
+/// Sama, untuk indeks file. Lebih jarang karena seluruh drive harus dibaca.
+const REINDEX_AFTER: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Default)]
 struct AppState {
     apps: RwLock<Vec<AppEntry>>,
     scanning: AtomicBool,
     last_scan: Mutex<Option<Instant>>,
+    files: RwLock<FileIndex>,
+    indexing: AtomicBool,
+    last_index: Mutex<Option<Instant>>,
+    /// Path file yang sudah tampil sebagai hasil sejak jendela dibuka.
+    shown_files: Mutex<HashSet<String>>,
     notice: OnceLock<String>,
 }
 
 impl AppState {
+    /// Hanya mengenal aplikasi hasil pemindaian dan file yang pernah tampil,
+    /// jadi frontend tidak bisa meminta sembarang path.
     fn find(&self, id: &str) -> Option<AppEntry> {
-        let apps = self.apps.read().unwrap();
-        apps.iter().find(|app| app.id == id).cloned()
+        let app = {
+            let apps = self.apps.read().unwrap();
+            apps.iter().find(|app| app.id == id).cloned()
+        };
+        app.or_else(|| {
+            let shown = self.shown_files.lock().unwrap().contains(id);
+            shown.then(|| apps::from_path(Path::new(id)))?
+        })
     }
 }
 
 #[derive(Serialize)]
-struct AppItem {
+struct Item {
     id: String,
     name: String,
+    /// Lokasi file; kosong untuk aplikasi.
+    folder: Option<String>,
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct SearchResponse {
     ready: bool,
-    items: Vec<AppItem>,
+    /// false selama indeks file pertama belum selesai.
+    files_ready: bool,
+    items: Vec<Item>,
 }
 
 #[tauri::command]
-fn search(state: State<'_, AppState>, query: String) -> SearchResponse {
-    let apps = state.apps.read().unwrap();
-    let names = apps.iter().map(|app| app.name.as_str());
-    let items = search::rank(names, &query, MAX_RESULTS)
-        .into_iter()
-        .map(|index| AppItem {
-            id: apps[index].id.clone(),
-            name: apps[index].name.clone(),
-        })
-        .collect();
+async fn search(app: AppHandle, query: String) -> Result<SearchResponse, String> {
+    spawn_blocking(move || find_items(&app.state::<AppState>(), &query))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Aplikasi di atas, lalu file dan folder.
+fn find_items(state: &AppState, query: &str) -> SearchResponse {
+    let files = state.files.read().unwrap().search(query, MAX_RESULTS);
+    let max_apps = MAX_RESULTS - files.len().min(MIN_FILES);
+
+    let mut items: Vec<Item> = {
+        let apps = state.apps.read().unwrap();
+        let names = apps.iter().map(|app| app.name.as_str());
+        search::rank(names, query, max_apps)
+            .into_iter()
+            .map(|index| Item {
+                id: apps[index].id.clone(),
+                name: apps[index].name.clone(),
+                folder: None,
+            })
+            .collect()
+    };
+    let room = MAX_RESULTS - items.len();
+    let mut shown = state.shown_files.lock().unwrap();
+    items.extend(files.into_iter().take(room).map(|file| {
+        shown.insert(file.path.clone());
+        Item {
+            id: file.path,
+            name: file.name,
+            folder: Some(file.folder),
+        }
+    }));
     SearchResponse {
         ready: state.last_scan.lock().unwrap().is_some(),
+        files_ready: state.last_index.lock().unwrap().is_some(),
         items,
     }
 }
 
 #[tauri::command]
 async fn app_icon(app: AppHandle, id: String) -> Option<String> {
-    let entry = app.state::<AppState>().find(&id)?;
-    spawn_blocking(move || apps::icon(&entry)).await.ok()?
+    spawn_blocking(move || apps::icon(&app.state::<AppState>().find(&id)?))
+        .await
+        .ok()?
 }
 
-/// Hanya menerima id dari hasil pemindaian, bukan sembarang path.
 #[tauri::command]
 async fn launch(app: AppHandle, id: String) -> Result<(), String> {
-    let entry = app
-        .state::<AppState>()
-        .find(&id)
-        .ok_or("aplikasi tidak ditemukan")?;
-    spawn_blocking(move || apps::launch(&entry))
-        .await
-        .map_err(|error| error.to_string())??;
+    let handle = app.clone();
+    spawn_blocking(move || {
+        let entry = handle.state::<AppState>().find(&id);
+        apps::launch(&entry.ok_or("tidak ditemukan")?)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     // Disembunyikan setelah aplikasi dibuka, supaya aplikasi itu boleh tampil di depan.
     window::hide(&app);
     Ok(())
@@ -108,6 +158,34 @@ fn set_height(app: AppHandle, height: f64) {
 #[tauri::command]
 fn startup_notice(state: State<'_, AppState>) -> Option<String> {
     state.notice.get().cloned()
+}
+
+/// Memperbarui daftar aplikasi dan indeks file bila sudah lama.
+fn refresh(app: &AppHandle) {
+    refresh_apps(app);
+    refresh_files(app);
+}
+
+/// Mengindeks semua drive di latar belakang. Indeks lama tetap dipakai sampai selesai.
+fn refresh_files(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let last = *state.last_index.lock().unwrap();
+    let fresh = last.is_some_and(|time| time.elapsed() < REINDEX_AFTER);
+    if fresh || state.indexing.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    thread::spawn(move || {
+        // Yang pertama ditunggu pengguna; pembaruan berikutnya mengalah pada program lain.
+        let found = FileIndex::scan(last.is_some());
+        let state = app.state::<AppState>();
+        *state.files.write().unwrap() = found;
+        *state.last_index.lock().unwrap() = Some(Instant::now());
+        state.indexing.store(false, Ordering::Release);
+        if last.is_none() {
+            let _ = app.emit("apps-updated", ());
+        }
+    });
 }
 
 /// Memindai Start Menu di latar belakang.
@@ -219,7 +297,7 @@ fn main() {
             if shortcut_taken || !autostarted {
                 window::show(app.handle());
             } else {
-                refresh_apps(app.handle());
+                refresh(app.handle());
             }
             Ok(())
         })
