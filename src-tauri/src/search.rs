@@ -5,8 +5,13 @@ use nucleo_matcher::{
     Config, Matcher, Utf32Str,
 };
 
-/// Indeks nama yang cocok, dari yang paling relevan.
-pub fn rank<'a>(names: impl IntoIterator<Item = &'a str>, query: &str, limit: usize) -> Vec<usize> {
+/// Indeks nama yang cocok, dari yang paling relevan. `bonus` menambah skor nama ke-n.
+pub fn rank<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    query: &str,
+    limit: usize,
+    bonus: impl Fn(usize) -> u32,
+) -> Vec<usize> {
     if query.trim().is_empty() {
         return Vec::new();
     }
@@ -26,7 +31,7 @@ pub fn rank<'a>(names: impl IntoIterator<Item = &'a str>, query: &str, limit: us
         .enumerate()
         .filter_map(|(index, name)| {
             let score = pattern.score(Utf32Str::new(name, &mut buffer), &mut matcher)?;
-            Some((score, name, index))
+            Some((score + bonus(index), name, index))
         })
         .collect();
 
@@ -40,4 +45,23 @@ pub fn rank<'a>(names: impl IntoIterator<Item = &'a str>, query: &str, limit: us
         .take(limit)
         .map(|(_, _, index)| index)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const APPS: [&str; 4] = ["Calculator", "Calendar", "Google Chrome", "Paint"];
+
+    #[test]
+    fn bonus_moves_a_used_app_up() {
+        assert_eq!(rank(APPS, "cal", 8, |_| 0), [1, 0]);
+        assert_eq!(rank(APPS, "cal", 8, |i| if i == 0 { 8 } else { 0 }), [0, 1]);
+    }
+
+    #[test]
+    fn bonus_never_adds_apps_that_do_not_match() {
+        assert_eq!(rank(APPS, "paint", 8, |_| 32), [3]);
+        assert!(rank(APPS, " ", 8, |_| 32).is_empty());
+    }
 }

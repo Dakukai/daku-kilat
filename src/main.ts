@@ -31,6 +31,10 @@ let items: Item[] = [];
 let selected = 0;
 let searchId = 0;
 let opening = false;
+/** Pencarian terakhir; Enter menunggunya supaya tidak membuka hasil lama. */
+let pending: Promise<void> = Promise.resolve();
+/** Pesan saat Kilat dibuka; tampil sampai jendela ditutup. */
+let notice = "";
 
 function loadIcon(id: string): Promise<string | null> {
   let icon = icons.get(id);
@@ -64,7 +68,7 @@ function select(index: number): void {
   }
 }
 
-function render(next: Item[], text = ""): void {
+function render(next: Item[], text = "", selection = 0): void {
   items = next;
   list.replaceChildren(
     ...items.map((item, i) => {
@@ -107,23 +111,32 @@ function render(next: Item[], text = ""): void {
   list.hidden = items.length === 0;
   input.setAttribute("aria-expanded", String(items.length > 0));
   showMessage(text);
-  select(0);
+  select(selection);
   fitWindow();
 }
 
-async function search(): Promise<void> {
+/** Kotak kosong menampilkan yang sering dibuka. `keep` mempertahankan baris yang dipilih. */
+function search(keep = false): void {
+  pending = runSearch(keep).catch(() => undefined);
+}
+
+async function runSearch(keep: boolean): Promise<void> {
   const id = ++searchId;
   const query = input.value.trim();
-  if (query === "") {
-    render([]);
-    return;
-  }
   const response = await invoke<SearchResponse>("search", { query });
   if (id !== searchId) return; // Sudah ada ketikan yang lebih baru.
 
+  const current = keep ? items[selected]?.id : undefined;
+  const selection = Math.max(0, response.items.findIndex((item) => item.id === current));
+  if (query === "") {
+    render(response.items, notice, selection);
+    return;
+  }
+
   const indexing = response.filesReady ? "" : "Mengindeks file, hasil belum lengkap…";
   if (response.items.length > 0) {
-    render(response.items, response.items.length <= MAX_ROWS_WITH_MESSAGE ? indexing : "");
+    const text = response.items.length <= MAX_ROWS_WITH_MESSAGE ? indexing : "";
+    render(response.items, text, selection);
   } else if (indexing) render([], indexing);
   else if (!response.ready) render([], "Memuat daftar aplikasi…");
   else render([], "Tidak ada yang cocok.");
@@ -141,6 +154,17 @@ async function open(item: Item | undefined): Promise<void> {
   }
 }
 
+async function openSelected(): Promise<void> {
+  const query = input.value;
+  let waited: Promise<void>;
+  do {
+    waited = pending;
+    await waited;
+  } while (waited !== pending);
+  // Sementara menunggu, jendela bisa sudah ditutup atau ketikan berubah.
+  if (input.value === query) await open(items[selected]);
+}
+
 function reset(): void {
   searchId++;
   // Id file adalah path-nya. Ikon aplikasi disimpan, ikon file tidak, supaya memori tidak menumpuk.
@@ -148,10 +172,13 @@ function reset(): void {
     if (/^[A-Z]:\\/.test(id)) icons.delete(id);
   }
   input.value = "";
+  notice = "";
   render([]);
+  // Disiapkan sekarang, supaya sudah ada saat jendela dibuka lagi.
+  search();
 }
 
-input.addEventListener("input", () => void search());
+input.addEventListener("input", () => search());
 
 window.addEventListener("keydown", (event) => {
   if (event.isComposing) return;
@@ -166,7 +193,7 @@ window.addEventListener("keydown", (event) => {
     }
     case "Enter":
       event.preventDefault();
-      if (!event.repeat) void open(items[selected]);
+      if (!event.repeat) void openSelected();
       break;
     case "Escape":
       event.preventDefault();
@@ -183,14 +210,16 @@ if (import.meta.env.PROD) {
 }
 
 async function start(): Promise<void> {
-  await listen("window-shown", () => input.focus());
-  await listen("window-hidden", reset);
-  await listen("apps-updated", () => {
-    if (input.value.trim() !== "") void search();
+  await listen("window-shown", () => {
+    input.focus();
+    search(true);
   });
+  await listen("window-hidden", reset);
+  await listen("apps-updated", () => search(true));
   // Misalnya: Alt+Space sudah dipakai aplikasi lain.
-  const notice = await invoke<string | null>("startup_notice");
-  render([], notice ?? "");
+  notice = (await invoke<string | null>("startup_notice")) ?? "";
+  render([], notice);
+  search();
   input.focus();
 }
 

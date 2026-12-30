@@ -47,12 +47,22 @@ siap. Tekan `Ctrl+C` di terminal untuk berhenti.
 Klik kanan ikon tray untuk **Jalankan saat Windows menyala** (mati secara bawaan) dan **Keluar**.
 Opsi startup hanya aktif pada versi yang sudah dipasang, tidak pada mode dev.
 
+### Riwayat pemakaian
+
+- Yang sering dan baru dibuka lewat Kilat naik ke atas hasil. Pengaruhnya berkurang separuh tiap
+  14 hari bila tidak dibuka lagi.
+- Saat kotak pencarian kosong, enam teratas langsung tampil; Enter membuka yang paling atas.
+- Riwayat (nama aplikasi dan lokasi file, maksimal 200) hanya disimpan di komputer ini, di
+  `%LOCALAPPDATA%\com.kilat.launcher\history.json`. Hapus lewat klik kanan ikon tray >
+  **Hapus riwayat pemakaian**.
+
 ### Pencarian file
 
 - Yang dicari adalah **nama** file dan folder di semua drive tetap, bukan isinya. Minimal 2 huruf;
   beberapa kata boleh dalam urutan apa pun, misalnya `pdf laporan`.
 - `C:\Windows` dan Recycle Bin tidak diindeks. File tersembunyi, `AppData`, `Program Files`,
-  `node_modules`, dan sejenisnya tetap ditemukan, tetapi diurutkan paling bawah.
+  `node_modules`, dan sejenisnya tetap ditemukan, tetapi diurutkan paling bawah kecuali pernah
+  dibuka lewat Kilat.
 - Indeks hanya disimpan di memori dan dibuat saat Kilat dijalankan. Setelah itu diperbarui di latar
   belakang ketika jendela dibuka, paling sering tiap 5 menit, jadi file baru bisa terlambat muncul.
 
@@ -69,7 +79,7 @@ Installer memasang ke `%LOCALAPPDATA%\Kilat` untuk pengguna saat ini saja, tanpa
 
 1. Klik kanan ikon tray, pilih **Keluar**.
 2. Buka **Settings > Apps > Installed apps > Kilat > Uninstall**.
-3. Centang opsi hapus data aplikasi agar cache di `%LOCALAPPDATA%\com.kilat.launcher` ikut terhapus.
+3. Centang opsi hapus data aplikasi agar cache dan riwayat di `%LOCALAPPDATA%\com.kilat.launcher` ikut terhapus.
 
 Entri startup ikut dihapus oleh uninstaller. Untuk membuang hasil pengembangan, hapus folder proyek.
 
@@ -103,6 +113,7 @@ kilat/
       |- window.rs         tampil, sembunyi, posisi
       |- files.rs          indeks dan pencarian file
       |- apps.rs           baca Start Menu, ikon, buka aplikasi dan file
+      |- history.rs        riwayat pemakaian
       |- search.rs         fuzzy search
       `- autostart.rs      opsi startup (HKCU)
 ```

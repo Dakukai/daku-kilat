@@ -4,6 +4,7 @@
 mod apps;
 mod autostart;
 mod files;
+mod history;
 mod search;
 mod window;
 
@@ -19,7 +20,8 @@ use std::{
 };
 
 use apps::AppEntry;
-use files::FileIndex;
+use files::{FileHit, FileIndex};
+use history::History;
 use serde::Serialize;
 use tauri::{
     async_runtime::spawn_blocking,
@@ -33,6 +35,10 @@ const SHORTCUT: &str = "Alt+Space";
 const MAX_RESULTS: usize = 8;
 /// Baris yang disisakan untuk file bila aplikasi yang cocok juga banyak.
 const MIN_FILES: usize = 4;
+/// File yang pernah dibuka didahulukan, tetapi tidak sampai menutupi file lain.
+const MAX_USED_FILES: usize = 3;
+/// Baris saat kotak pencarian kosong; masih menyisakan tempat untuk pesan di bawahnya.
+const HOME_ROWS: usize = 6;
 /// Daftar aplikasi dibaca ulang saat jendela dibuka, paling sering sekali per selang ini.
 const RESCAN_AFTER: Duration = Duration::from_secs(30);
 /// Sama, untuk indeks file. Lebih jarang karena seluruh drive harus dibaca.
@@ -48,6 +54,7 @@ struct AppState {
     last_index: Mutex<Option<Instant>>,
     /// Path file yang sudah tampil sebagai hasil sejak jendela dibuka.
     shown_files: Mutex<HashSet<String>>,
+    history: Mutex<History>,
     notice: OnceLock<String>,
 }
 
@@ -74,6 +81,26 @@ struct Item {
     folder: Option<String>,
 }
 
+impl From<&AppEntry> for Item {
+    fn from(app: &AppEntry) -> Self {
+        Self {
+            id: app.id.clone(),
+            name: app.name.clone(),
+            folder: None,
+        }
+    }
+}
+
+impl From<FileHit> for Item {
+    fn from(file: FileHit) -> Self {
+        Self {
+            id: file.path,
+            name: file.name,
+            folder: Some(file.folder),
+        }
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SearchResponse {
@@ -90,38 +117,71 @@ async fn search(app: AppHandle, query: String) -> Result<SearchResponse, String>
         .map_err(|error| error.to_string())
 }
 
-/// Aplikasi di atas, lalu file dan folder.
+/// Kotak kosong: yang paling sering dibuka. Selain itu: aplikasi di atas, lalu file dan folder.
 fn find_items(state: &AppState, query: &str) -> SearchResponse {
-    let files = state.files.read().unwrap().search(query, MAX_RESULTS);
-    let max_apps = MAX_RESULTS - files.len().min(MIN_FILES);
-
-    let mut items: Vec<Item> = {
-        let apps = state.apps.read().unwrap();
-        let names = apps.iter().map(|app| app.name.as_str());
-        search::rank(names, query, max_apps)
-            .into_iter()
-            .map(|index| Item {
-                id: apps[index].id.clone(),
-                name: apps[index].name.clone(),
-                folder: None,
-            })
-            .collect()
+    let items = if query.trim().is_empty() {
+        home_items(state)
+    } else {
+        matching_items(state, query)
     };
-    let room = MAX_RESULTS - items.len();
-    let mut shown = state.shown_files.lock().unwrap();
-    items.extend(files.into_iter().take(room).map(|file| {
-        shown.insert(file.path.clone());
-        Item {
-            id: file.path,
-            name: file.name,
-            folder: Some(file.folder),
-        }
-    }));
+    // Hanya file yang tampil yang boleh dibuka.
+    let files = items.iter().filter(|item| item.folder.is_some());
+    let ids = files.map(|item| item.id.clone());
+    state.shown_files.lock().unwrap().extend(ids);
+
     SearchResponse {
         ready: state.last_scan.lock().unwrap().is_some(),
         files_ready: state.last_index.lock().unwrap().is_some(),
         items,
     }
+}
+
+/// Aplikasi yang sudah dicopot dan file yang sudah dihapus dilewati.
+fn home_items(state: &AppState) -> Vec<Item> {
+    let top = state.history.lock().unwrap().top(history::now());
+    let apps = state.apps.read().unwrap();
+    top.into_iter()
+        .filter_map(|(id, is_file)| {
+            if is_file {
+                FileHit::from_path(&id).map(Item::from)
+            } else {
+                apps.iter().find(|app| app.id == id).map(Item::from)
+            }
+        })
+        .take(HOME_ROWS)
+        .collect()
+}
+
+fn matching_items(state: &AppState, query: &str) -> Vec<Item> {
+    let now = history::now();
+    let top = state.history.lock().unwrap().top(now);
+    let mut files: Vec<FileHit> = top
+        .iter()
+        .filter(|(id, is_file)| *is_file && files::matches(id, query))
+        .filter_map(|(id, _)| FileHit::from_path(id))
+        .take(MAX_USED_FILES)
+        .collect();
+    for file in state.files.read().unwrap().search(query, MAX_RESULTS) {
+        if !files.iter().any(|used| used.path == file.path) {
+            files.push(file);
+        }
+    }
+
+    let max_apps = MAX_RESULTS - files.len().min(MIN_FILES);
+    let mut items: Vec<Item> = {
+        let apps = state.apps.read().unwrap();
+        let history = state.history.lock().unwrap();
+        let names = apps.iter().map(|app| app.name.as_str());
+        search::rank(names, query, max_apps, |index| {
+            history.bonus(&apps[index].id, now)
+        })
+        .into_iter()
+        .map(|index| Item::from(&apps[index]))
+        .collect()
+    };
+    let room = MAX_RESULTS - items.len();
+    items.extend(files.into_iter().take(room).map(Item::from));
+    items
 }
 
 #[tauri::command]
@@ -135,8 +195,16 @@ async fn app_icon(app: AppHandle, id: String) -> Option<String> {
 async fn launch(app: AppHandle, id: String) -> Result<(), String> {
     let handle = app.clone();
     spawn_blocking(move || {
-        let entry = handle.state::<AppState>().find(&id);
-        apps::launch(&entry.ok_or("tidak ditemukan")?)
+        let state = handle.state::<AppState>();
+        apps::launch(&state.find(&id).ok_or("tidak ditemukan")?)?;
+        let is_file = !state.apps.read().unwrap().iter().any(|app| app.id == id);
+        // Aplikasinya sudah terbuka, jadi riwayat yang gagal disimpan bukan kesalahan.
+        let _ = state
+            .history
+            .lock()
+            .unwrap()
+            .record(&id, is_file, history::now());
+        Ok::<(), String>(())
     })
     .await
     .map_err(|error| error.to_string())??;
@@ -221,9 +289,10 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
         autostart::is_enabled(),
         None::<&str>,
     )?;
+    let forget = MenuItem::with_id(app, "forget", "Hapus riwayat pemakaian", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Keluar", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &startup, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &startup, &forget, &separator, &quit])?;
 
     let mut tray = TrayIconBuilder::new()
         .tooltip("Kilat")
@@ -235,6 +304,10 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
                 let _ = autostart::set_enabled(!autostart::is_enabled());
                 // Centang selalu menunjukkan keadaan yang sebenarnya.
                 let _ = startup.set_checked(autostart::is_enabled());
+            }
+            "forget" => {
+                let _ = app.state::<AppState>().history.lock().unwrap().clear();
+                let _ = app.emit("apps-updated", ());
             }
             "quit" => app.exit(0),
             _ => {}
@@ -282,6 +355,10 @@ fn main() {
         ])
         .on_window_event(window::on_event)
         .setup(|app| {
+            if let Ok(folder) = app.path().app_local_data_dir() {
+                let history = History::load(folder.join("history.json"));
+                *app.state::<AppState>().history.lock().unwrap() = history;
+            }
             setup_tray(app)?;
 
             let shortcut_taken = app.global_shortcut().register(SHORTCUT).is_err();

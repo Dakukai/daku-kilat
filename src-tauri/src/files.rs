@@ -53,6 +53,9 @@ struct Entry {
     noisy: bool,
 }
 
+/// Lebih besar dari nilai `quality` mana pun, supaya selalu di bawah file milik pengguna.
+const NOISY_PENALTY: u32 = 4;
+
 /// Satu isi folder, sebelum masuk indeks.
 struct Child {
     name: OsString,
@@ -73,6 +76,36 @@ pub struct FileHit {
     pub path: String,
     pub name: String,
     pub folder: String,
+}
+
+impl FileHit {
+    /// Kosong bila file sudah tidak ada.
+    pub fn from_path(path: &str) -> Option<Self> {
+        fs::symlink_metadata(path).ok()?;
+        let (folder, name) = split(path)?;
+        Some(Self {
+            path: path.to_owned(),
+            name: name.to_owned(),
+            folder: folder.to_owned(),
+        })
+    }
+}
+
+/// Folder dan nama. Akar drive tetap diakhiri `\\`, sama seperti `FileIndex::path`.
+fn split(path: &str) -> Option<(&str, &str)> {
+    let at = path.rfind('\\')?;
+    let folder = if at == 2 { &path[..3] } else { &path[..at] };
+    Some((folder, &path[at + 1..]))
+}
+
+/// Apakah nama file di `path` memuat semua kata, dengan aturan yang sama seperti indeks.
+pub fn matches(path: &str, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    let Some((_, name)) = split(path) else {
+        return false;
+    };
+    let name = name.to_lowercase();
+    query.chars().count() >= MIN_QUERY && query.split_whitespace().all(|word| name.contains(word))
 }
 
 impl FileIndex {
@@ -235,7 +268,8 @@ impl FileIndex {
             if entry.parent == NO_PARENT || !words.iter().all(|word| name.contains(word)) {
                 continue;
             }
-            let score = quality(name, &query, words[0]) + if entry.noisy { 3 } else { 0 };
+            let score =
+                quality(name, &query, words[0]) + if entry.noisy { NOISY_PENALTY } else { 0 };
             best.push((score, name.len(), id));
             if best.len() > limit {
                 best.pop();
@@ -312,6 +346,8 @@ mod tests {
         index.push("LAPORAN.txt", docs, false);
         let cache = index.push("cache", root, true);
         index.push("laporan-sementara.tmp", cache, true);
+        index.push("laporan.log", cache, true);
+        index.push("rekaplaporan.xlsx", docs, false);
         index.push("İstanbul É.txt", docs, false);
         index
     }
@@ -330,6 +366,8 @@ mod tests {
                 "LAPORAN.txt",
                 "Laporan Keuangan 2026.pdf",
                 "draf-laporan.docx",
+                "rekaplaporan.xlsx",
+                "laporan.log",
                 "laporan-sementara.tmp",
             ]
         );
@@ -347,6 +385,16 @@ mod tests {
         assert!(names("l").is_empty());
         assert!(names("c:").is_empty());
         assert_eq!(names("é.txt"), ["İstanbul É.txt"]);
+    }
+
+    #[test]
+    fn matches_the_name_but_not_the_folder() {
+        let path = r"C:\Dokumen\Laporan Keuangan.pdf";
+        assert!(matches(path, "pdf laporan"));
+        assert!(!matches(path, "dokumen"));
+        assert!(!matches(path, "l"));
+        assert_eq!(split(path), Some((r"C:\Dokumen", "Laporan Keuangan.pdf")));
+        assert_eq!(split(r"C:\a.txt"), Some((r"C:\", "a.txt")));
     }
 
     #[test]
