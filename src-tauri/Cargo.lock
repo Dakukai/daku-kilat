@@ -579,6 +579,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "daku-kilat"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "memchr",
+ "nucleo-matcher",
+ "png",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-single-instance",
+ "windows",
+ "windows-registry",
+]
+
+[[package]]
 name = "darling"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1752,24 +1770,6 @@ checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
 dependencies = [
  "bitflags",
  "serde",
-]
-
-[[package]]
-name = "kilat"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "memchr",
- "nucleo-matcher",
- "png",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-single-instance",
- "windows",
- "windows-registry",
 ]
 
 [[package]]

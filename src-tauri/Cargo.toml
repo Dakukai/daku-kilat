@@ -1,5 +1,5 @@
 [package]
-name = "kilat"
+name = "daku-kilat"
 version = "0.1.0"
 description = "Kilat - search bar untuk membuka aplikasi"
 edition = "2021"
