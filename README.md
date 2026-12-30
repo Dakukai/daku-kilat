@@ -2,6 +2,8 @@
 
 Search bar ala Spotlight untuk Windows 11 (Tauri v2, Rust, TypeScript tanpa framework).
 
+Nama proyek dan paketnya `daku-kilat`; nama aplikasinya **Kilat** (`kilat.exe`).
+
 ## 1. Setup (sekali saja)
 
 Buka **Command Prompt** atau Terminal, lalu jalankan satu per satu:
@@ -26,16 +28,18 @@ node --version
 
 ## 2. Menjalankan
 
-Ekstrak proyek ke folder pendek, misalnya `C:\dev\kilat`, lalu:
+Ekstrak proyek ke folder pendek, misalnya `C:\dev\daku-kilat`, lalu:
 
 ```bat
-cd C:\dev\kilat
+cd C:\dev\daku-kilat
 npm ci
 npm run tauri dev
 ```
 
 Kompilasi pertama memang lama; berikutnya jauh lebih cepat. Jendela pencarian muncul saat aplikasi
 siap. Tekan `Ctrl+C` di terminal untuk berhenti.
+
+Tes Rust: `cargo test --manifest-path src-tauri/Cargo.toml`.
 
 | Tombol | Fungsi |
 | --- | --- |
@@ -96,7 +100,7 @@ Entri startup ikut dihapus oleh uninstaller. Untuk membuang hasil pengembangan, 
 ## Struktur
 
 ```text
-kilat/
+daku-kilat/
 |- index.html              kerangka UI
 |- package.json            skrip dan paket frontend
 |- tsconfig.json, vite.config.ts
